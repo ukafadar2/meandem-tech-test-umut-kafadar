@@ -1,9 +1,55 @@
-"use client";
-import Link from "next/link";
-import { useOrder } from "../OrderProvider";
+'use client';
+import { useEffect, useRef } from 'react';
+import Link from 'next/link';
+import { useOrder } from '../OrderProvider';
+import { getConsentFromCookie } from '@/lib/consent';
+import { hashEmail } from '@/lib/pii';
+
 
 export default function ConfirmationPage() {
   const { lastOrder } = useOrder();
+
+  const sentRef = useRef(false);
+
+
+  useEffect(() => {
+    if (!lastOrder) return;
+    if (sentRef.current) return;        
+    sentRef.current = true;
+
+    const consent = getConsentFromCookie();
+    if (!consent.analytics) return; 
+
+    (async () => {
+      const email_sha256 = await hashEmail(lastOrder.email ?? null);
+
+      const payload = {
+        event_type: 'checkout_success',
+        page_url: location.href,     
+        order_id: lastOrder.order_id,
+        total: (lastOrder as any)?.total ?? 0, 
+        email: email_sha256,               
+        address: {
+          line1: lastOrder.address.line1,
+          line2: lastOrder.address.street,   
+          city: lastOrder.address.city,
+          postcode: lastOrder.address.postcode,
+          country: lastOrder.address.country,
+        },
+      };
+
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      if (!navigator.sendBeacon?.('/api/analytics', blob)) {
+        fetch('/api/analytics', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify(payload),
+        }).catch(() => {});
+      }
+    })();
+  }, [lastOrder]);
+
   if (!lastOrder) {
     return (
       <main className="p-8">
